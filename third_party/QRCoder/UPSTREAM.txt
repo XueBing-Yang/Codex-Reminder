@@ -1,0 +1,3 @@
+QRCoder-Slim by CubeCoders, based on QRCoder by Raffael Herrmann.
+https://github.com/CubeCoders/QRCoder-Slim/tree/cd5f9f2e23401c3d2bbba9e4757166d57b9cbd71
+Only the files required for generating QR matrices are included.
