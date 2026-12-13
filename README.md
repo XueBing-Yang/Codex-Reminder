@@ -9,6 +9,8 @@ Codex Reminder 是一个 Windows 托盘程序。Windows 上的 Codex 或 Google 
 3. 在「收件渠道」按下方说明配置 QQ 或微信，点击「保存设置」，再点「测试发送」，确认手机收到消息。
 4. 关闭窗口会保留托盘运行。可以勾选「Windows 登录后启动」并保存。需要停止后台发送时，从托盘菜单选择「退出」。
 
+更新时，从托盘菜单退出旧版，再从同一路径打开新版 EXE。新版会加载已有的本机设置和微信绑定。
+
 程序默认发送任务来源、项目目录名和结束时间。勾选「附带任务摘要」后，Codex 通知会附带最后一条回复的摘录，Antigravity 通知会附带最后一条用户指令的摘录。请按接收账号的用途决定是否开启。
 
 ### QQ 私聊
@@ -37,3 +39,4 @@ Codex Reminder 是一个 Windows 托盘程序。Windows 上的 Codex 或 Google 
 ```
 
 输出位于 `dist\Codex-Reminder.exe`。构建无需下载 NuGet 包，运行时只需 Windows 的 .NET Framework 4.8。二维码编码使用随源码分发的 MIT 许可 QRCoder-Slim。
+"# Codex-Reminder" 

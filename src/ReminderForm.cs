@@ -37,7 +37,8 @@ namespace CodexReminder
         private Settings saved;
         private WeChatSession wechat;
         private bool draining;
-        private bool polling;
+        private Task wechatPoll = Task.CompletedTask;
+        private WeChatSession pollingSession;
         private bool exiting;
         private bool sawTrayHint;
         private string startupCommand;
@@ -190,8 +191,8 @@ namespace CodexReminder
         private void ShowWeChat()
         {
             wechatState.Text = wechat == null ? "使用收件人的手机微信扫码并确认绑定。" :
-                string.IsNullOrEmpty(wechat.Context) ? "已绑定。请用同一微信账号向机器人发送一条消息，再保存并测试。" :
-                "已绑定到扫码微信账号，可发送通知。";
+                string.IsNullOrEmpty(wechat.Context) ? "已绑定，等待同步收件账号发给微信ClawBot的消息。" :
+                "已同步收件账号的会话，可以发送通知。";
             if (pollError.Length > 0) wechatState.Text += "\n" + pollError;
         }
 
@@ -239,12 +240,27 @@ namespace CodexReminder
                 if (saved.Channel == "qq" && (qqRecipient.Text.Trim() != saved.QqRecipient ||
                     qqUrl.Text.Trim().TrimEnd('/') != saved.QqUrl || qqToken.Text.Trim() != Storage.Reveal(saved.QqToken)))
                     throw new ChannelException("请先保存新的 QQ 配置，再测试。");
+
+                var session = wechat;
+                if (saved.Channel == "wechat" && session != null && string.IsNullOrEmpty(session.Context))
+                {
+                    status.Text = "正在等待微信同步收件账号发来的消息…";
+                    await PollWeChat();
+                    lifetime.Token.ThrowIfCancellationRequested();
+                    if (session != wechat || saved.Channel != "wechat" || channel.SelectedIndex != 2)
+                        throw new ChannelException("收件设置已更改，请确认后重新测试。");
+                    if (string.IsNullOrEmpty(session.Context))
+                        throw new ChannelException(pollError.Length == 0
+                            ? "微信已连接，暂未同步到收件账号发来的消息。"
+                            : pollError);
+                }
+
                 status.Text = "正在向已保存的收件账号发送测试消息…";
-                await Delivery.Send(saved, wechat, "【Codex Reminder】这是一条任务通知测试消息。",
+                await Delivery.Send(saved, session, "【Codex Reminder】这是一条任务通知测试消息。",
                     Guid.NewGuid().ToString("N"), lifetime.Token);
                 status.Text = "测试消息已获渠道接口确认，请检查手机聊天。";
             }
-            catch (OperationCanceledException) when (exiting) { }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
             catch (Exception error) { status.Text = "测试失败。 " + Explain(error); }
         }
 
@@ -290,7 +306,7 @@ namespace CodexReminder
 
         private async Task Tick()
         {
-            if (!polling && (channel.SelectedIndex == 2 || saved.Channel == "wechat"))
+            if (channel.SelectedIndex == 2 || saved.Channel == "wechat")
                 _ = PollWeChat();
             if (draining) return;
             draining = true;
@@ -309,29 +325,39 @@ namespace CodexReminder
             finally { draining = false; }
         }
 
-        private async Task PollWeChat()
+        private Task PollWeChat()
         {
             var session = wechat;
-            if (session == null || polling || DateTime.UtcNow < nextPoll || exiting) return;
-            polling = true;
+            if (session == null || lifetime.IsCancellationRequested) return Task.CompletedTask;
+            if (!wechatPoll.IsCompleted && pollingSession == session) return wechatPoll;
+            if (DateTime.UtcNow < nextPoll) return Task.CompletedTask;
+            pollingSession = session;
+            return wechatPoll = SyncWeChat(session);
+        }
+
+        private async Task SyncWeChat(WeChatSession session)
+        {
+            var cursor = session.Cursor;
+            var context = session.Context;
             try
             {
                 var changed = await WeChat.UpdateContext(session, lifetime.Token);
-                if (wechat != session || exiting) return;
+                if (wechat != session || lifetime.IsCancellationRequested) return;
                 if (changed) store.SaveWeChat(session);
                 pollError = "";
                 ShowWeChat();
             }
-            catch (OperationCanceledException) when (exiting) { }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
             catch (Exception error)
             {
-                if (wechat != session || exiting) return;
+                if (wechat != session || lifetime.IsCancellationRequested) return;
+                session.Cursor = cursor;
+                session.Context = context;
                 if (error is ChannelException && error.Message == "连接超时。") return;
                 nextPoll = DateTime.UtcNow.AddMinutes(1);
                 pollError = Explain(error);
                 ShowWeChat();
             }
-            finally { polling = false; }
         }
 
         private void RefreshActivity()

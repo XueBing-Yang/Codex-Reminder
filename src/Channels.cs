@@ -143,14 +143,22 @@ namespace CodexReminder
 
         private static object BaseInfo() => new { channel_version = Version, bot_agent = "CodexReminder/1.0" };
 
-        private static void Check(Dictionary<string, object> result, bool requireRet = false)
+        private static void Check(Dictionary<string, object> result, string operation)
         {
-            var ret = Json.Integer(result, "ret");
-            var error = Json.Integer(result, "errcode");
+            var ret = ReturnCode(result, "ret");
+            var error = ReturnCode(result, "errcode");
             if (ret == -14 || error == -14)
                 throw new ChannelException("微信会话暂不可用，请检查手机端绑定，必要时重新扫码。");
-            if (ret.GetValueOrDefault() != 0 || error.GetValueOrDefault() != 0 || (requireRet && !ret.HasValue))
-                throw new ChannelException("微信 iLink 未确认请求（返回码 " + (error ?? ret)?.ToString() + "）。可在手机上向机器人再发送一条消息。");
+            var failure = error != 0 ? error : ret;
+            if (failure != 0)
+                throw new ChannelException("微信" + operation + "失败（iLink 返回码 " + failure + "）。");
+        }
+
+        private static int ReturnCode(Dictionary<string, object> result, string field)
+        {
+            // iLink treats missing return-code fields as success, including on getupdates.
+            if (!result.ContainsKey(field)) return 0;
+            return Json.Integer(result, field) ?? throw new ChannelException("微信 iLink 返回了无效的 " + field + " 字段。");
         }
 
         public static async Task<WeChatQr> GetQr(WeChatSession previous, CancellationToken cancellation)
@@ -158,7 +166,7 @@ namespace CodexReminder
             var tokens = previous == null ? new string[0] : new[] { Storage.Reveal(previous.Token) };
             var request = ChannelHttp.Post(DefaultApi + PathPrefix + "get_bot_qrcode?bot_type=3", new { local_token_list = tokens });
             var result = await ChannelHttp.Request(Headers(request), false, 15, cancellation);
-            Check(result);
+            Check(result, "获取二维码");
             var qr = new WeChatQr
             {
                 Id = Json.String(result, "qrcode"),
@@ -201,10 +209,11 @@ namespace CodexReminder
                 base_info = BaseInfo()
             });
             var result = await ChannelHttp.Request(Headers(request, session.Token), false, 50, cancellation);
-            Check(result, requireRet: true);
+            Check(result, "消息同步");
             var cursor = Json.String(result, "get_updates_buf");
             var token = Json.Array(result, "msgs").OfType<Dictionary<string, object>>()
-                .Where(msg => Json.Integer(msg, "message_type") == 1 && Json.String(msg, "from_user_id") == session.UserId)
+                .Where(msg => Json.String(msg, "from_user_id") == session.UserId &&
+                    (!msg.ContainsKey("message_type") || Json.Integer(msg, "message_type") == 1))
                 .Select(msg => Json.String(msg, "context_token")).LastOrDefault(value => value.Length > 0);
             var cursorChanged = cursor.Length > 0 && cursor != Storage.Reveal(session.Cursor);
             var contextChanged = token != null && token != Storage.Reveal(session.Context);
@@ -231,7 +240,7 @@ namespace CodexReminder
                 },
                 base_info = BaseInfo()
             });
-            Check(await ChannelHttp.Request(Headers(request, session.Token), false, 15, cancellation));
+            Check(await ChannelHttp.Request(Headers(request, session.Token), false, 15, cancellation), "发送消息");
         }
     }
 
